@@ -18,9 +18,16 @@ export function addYears(date, years) {
   return d;
 }
 
+// GitHub hides private team membership, so maintainers can look like outsiders.
+// Anyone with this many of the sampled PRs is treated as a regular instead.
+const REGULAR_PRS = 5;
+
 /** Summarise how a project treats pull requests from people outside the team. */
 export function outsideStats(pulls, now = Date.now()) {
+  const perAuthor = new Map();
+  for (const p of pulls) perAuthor.set(p.user?.login, (perAuthor.get(p.user?.login) ?? 0) + 1);
   const outside = pulls.filter((p) => !INSIDERS.has(p.author_association)
+    && perAuthor.get(p.user?.login) < REGULAR_PRS
     && p.user?.type !== 'Bot' && now - Date.parse(p.closed_at) < 90 * DAY);
   const merged = outside.filter((p) => p.merged_at);
   const days = merged.map((p) => (Date.parse(p.merged_at) - Date.parse(p.created_at)) / DAY)
@@ -28,15 +35,16 @@ export function outsideStats(pulls, now = Date.now()) {
   return {
     closed: outside.length,
     merged: merged.length,
+    people: new Set(merged.map((p) => p.user.login)).size,
     rate: outside.length ? merged.length / outside.length : 0,
     medianDays: days.length ? days[Math.floor(days.length / 2)] : null,
   };
 }
 
-/** Higher is better: many outside merges, high acceptance, quick turnaround. */
-export function score({ merged, rate, medianDays }) {
-  if (!merged) return 0;
-  return Math.round(rate * 50 + Math.min(merged, 15) * 2 + 20 / (1 + medianDays / 7));
+/** Higher is better: many different outsiders merged, high acceptance, quick turnaround. */
+export function score({ people, rate, medianDays }) {
+  if (!people) return 0;
+  return Math.round(rate * 50 + Math.min(people, 10) * 3 + 20 / (1 + medianDays / 7));
 }
 
 export function parseArgs(argv) {
@@ -92,7 +100,7 @@ async function find(language, { label, stars, limit }) {
   for (const name of names) {
     const repo = await gh(`/repos/${name}`);
     if (repo.stargazers_count < stars || !isOsi(repo.license?.spdx_id)) continue;
-    const pulls = await gh(`/repos/${name}/pulls?state=closed&sort=updated&direction=desc&per_page=50`);
+    const pulls = await gh(`/repos/${name}/pulls?state=closed&sort=updated&direction=desc&per_page=100`);
     const stats = outsideStats(pulls);
     if (stats.merged) results.push({ name, repo, stats, points: score(stats), issues: byRepo.get(name) });
   }
@@ -104,7 +112,7 @@ async function find(language, { label, stars, limit }) {
   }
   for (const { name, repo, stats, points, issues } of results.slice(0, limit)) {
     console.log(`${name}  score ${points}  ${repo.stargazers_count} stars  ${repo.license.spdx_id}`);
-    console.log(`  Outside PRs: ${stats.merged} of ${stats.closed} recently closed were merged, median ${stats.medianDays.toFixed(1)} days`);
+    console.log(`  Outside PRs: ${stats.merged} of ${stats.closed} recently closed were merged, from ${stats.people} people, median ${stats.medianDays.toFixed(1)} days`);
     for (const issue of issues.slice(0, 3)) console.log(`  - ${issue.title}\n    ${issue.html_url}`);
     console.log();
   }

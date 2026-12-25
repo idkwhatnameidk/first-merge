@@ -4,17 +4,24 @@ import { addYears, isoDay, isOsi, outsideStats, parseArgs, score } from './first
 
 const now = Date.parse('2026-06-30T00:00:00Z');
 const pr = (over = {}) => ({
-  author_association: 'CONTRIBUTOR', user: { type: 'User' },
+  author_association: 'CONTRIBUTOR', user: { type: 'User', login: 'ana' },
   created_at: '2026-06-01T00:00:00Z', closed_at: '2026-06-03T00:00:00Z',
   merged_at: '2026-06-03T00:00:00Z', ...over,
 });
 
 test('counts only recent PRs from human outsiders', () => {
   const stats = outsideStats([
-    pr(), pr({ merged_at: null }), pr({ author_association: 'MEMBER' }),
-    pr({ user: { type: 'Bot' } }), pr({ closed_at: '2025-01-01T00:00:00Z' }),
+    pr(), pr({ merged_at: null }), pr({ author_association: 'MEMBER', user: { type: 'User', login: 'mia' } }),
+    pr({ user: { type: 'Bot', login: 'bot' } }), pr({ closed_at: '2025-01-01T00:00:00Z', user: { type: 'User', login: 'old' } }),
   ], now);
-  assert.deepEqual(stats, { closed: 2, merged: 1, rate: 0.5, medianDays: 2 });
+  assert.deepEqual(stats, { closed: 2, merged: 1, people: 1, rate: 0.5, medianDays: 2 });
+});
+
+test('does not count a hidden maintainer as an outsider', () => {
+  const boss = Array.from({ length: 6 }, () => pr({ user: { type: 'User', login: 'boss' } }));
+  const stats = outsideStats([...boss, pr({ merged_at: null })], now);
+  assert.equal(stats.merged, 0);
+  assert.equal(score(stats), 0);
 });
 
 test('handles projects with no outside PRs', () => {
@@ -22,7 +29,7 @@ test('handles projects with no outside PRs', () => {
 });
 
 test('faster projects score higher', () => {
-  const base = { merged: 5, rate: 0.8 };
+  const base = { people: 5, rate: 0.8 };
   assert.ok(score({ ...base, medianDays: 1 }) > score({ ...base, medianDays: 30 }));
 });
 
